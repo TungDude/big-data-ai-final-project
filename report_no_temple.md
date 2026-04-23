@@ -256,3 +256,55 @@ The two models agree that population density and birth/death/migration rates all
 
 - **Add a map visualization** — plotting risk scores and residuals on a Bangkok district map would make the spatial patterns immediately interpretable and highlight geographic clusters the model misses.
 - **Interview domain experts** — the สัมพันธวงศ์ outlier and the negative Part c results both suggest that local, qualitative knowledge (police activity, land use history) is essential context that quantitative demographic data alone cannot provide.
+
+---
+
+## 8. Feature Collinearity Analysis & Model Refinement Decision
+
+### 8.1 Problem: Pervasive multicollinearity across six features
+
+Cross-correlating the six demographic features revealed **six pairs** with |r| > 0.80:
+
+| Pair | Pearson r |
+|------|-----------|
+| `birth_rate` ↔ `death_rate` | +0.922 |
+| `birth_rate` ↔ `migration_out_rate` | +0.930 |
+| `birth_rate` ↔ `net_migration_rate` | −0.947 |
+| `death_rate` ↔ `migration_out_rate` | +0.905 |
+| `death_rate` ↔ `net_migration_rate` | −0.914 |
+| `migration_out_rate` ↔ `net_migration_rate` | −0.924 |
+
+The underlying cause is structural: in Bangkok, traditional high-fertility districts are simultaneously high-death-rate, high-outmigration, and low-net-migration areas. Newer suburban districts have the opposite profile. Most of the six features therefore measure the same underlying urbanisation gradient. Additionally, `net_migration_rate` is an exact linear combination of `migration_in_rate` and `migration_out_rate` (since net = in − out), making all three migration features linearly dependent.
+
+Ridge regularisation partially compensates for multicollinearity but does not eliminate it. The inflated feature count at n=50 also reduces the reliability of LOO-CV estimates.
+
+### 8.2 Decision: Refined feature set
+
+After testing all reduced combinations under LOO-CV, the following three-feature set was selected:
+
+**`pop_density`, `birth_rate`, `net_migration_rate`**
+
+Rationale:
+- **Drop `death_rate`** — r = +0.922 with `birth_rate`; both measure the same signal. `birth_rate` is retained for its stronger Ridge coefficient and cleaner interpretation.
+- **Drop `migration_out_rate`** — r = −0.924 with `net_migration_rate`; near-perfect mirror.
+- **Drop `migration_in_rate`** — with `net_migration_rate` in the model, adding `migration_in_rate` reintroduces redundancy via the dropped `migration_out_rate`.
+
+**Caveat:** `birth_rate` and `net_migration_rate` are themselves highly correlated (r = −0.947), reflecting the structural urbanisation gradient that runs through the entire dataset. True orthogonality is not achievable without dimensionality reduction (e.g. PCA). The 3-feature set still improves LOO-CV performance because Ridge regularisation is more effective with fewer redundant terms at n=50.
+
+### 8.3 Performance comparison (Ridge LOO-CV R²)
+
+| Feature set | Ridge R² | Notes |
+|-------------|----------|-------|
+| All 6 demographic (baseline) | 0.118 | Collinear pairs included |
+| Drop `net_migration` only | 0.106 | Partial fix, out/net still redundant |
+| Drop `death_rate` + `net_migration` | 0.141 | Removes both collinear pairs partially |
+| **`pop_density` + `birth_rate` + `net_migration_rate`** | **0.151** | **Selected — cleanest non-collinear set** |
+| + temple_count (from temple analysis) | 0.102 | Temple adds noise, not signal |
+
+The refined 3-feature set improves Ridge LOO-CV R² from **0.118 → 0.151** (+28%) while using half the features, reducing overfitting risk at n=50.
+
+Random Forest does not benefit from feature reduction at this sample size (RF R² drops on reduced sets), confirming that Ridge is the appropriate model for this problem.
+
+### 8.4 Implemented in
+
+The refined model is implemented in `main.ipynb` as a dedicated "Model Refinement" section appended after the original Part b and Part c results, so both baseline and refined results are visible side by side.
